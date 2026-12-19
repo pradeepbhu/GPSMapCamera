@@ -107,6 +107,6 @@ export function address(r: any) {
     district: a.county,
     state: a.state,
     postalCode: a.postcode,
-    country: a.country || google('country'),
+    country: a.country || r.country || google('country'),
   };
 }

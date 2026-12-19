@@ -32,10 +32,14 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Take photos for your local field journal.</string>
+	<string>Take photos and record videos for your local field journal.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Include sound in videos when you turn on the microphone.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Add coordinates and nearby place information to your photos.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Save a copy of captured photos, including visible GPS stamps, in Photos.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose a watermark for your photos.</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>

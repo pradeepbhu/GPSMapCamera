@@ -1,0 +1,11 @@
+{
+  "ads": false,
+  "privacyUrl": "",
+  "publisher": "GPS Map Camera",
+  "supportEmail": "",
+  "addressEndpoint": "",
+  "weatherEndpoint": "",
+  "tileTemplate": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  "tileCredit": "© OpenStreetMap contributors",
+  "supportUrl": "https://github.com/pradeepbhu/GPSMapCamera/issues"
+}

@@ -1,4 +1,4 @@
-import { PermissionsAndroid as P, Platform } from 'react-native';
+import { PermissionsAndroid as P, Platform, NativeModules } from 'react-native';
 import GPS from 'react-native-geolocation-service';
 import FS from 'react-native-fs';
 import { db, Fix, Settings } from '../../store';
@@ -6,14 +6,31 @@ import { APP_CONFIG as C } from '../../../config/app.config';
 import { address, weather } from '../format';
 import { mapRequest } from '../maps/MapService';
 const api = C.api;
-export async function permission() {
+let asking: Promise<boolean> | undefined;
+export function permission(): Promise<boolean> {
+  if (!asking)
+    asking = requestForeground().finally(() => {
+      asking = undefined;
+    });
+  return asking;
+}
+async function requestForeground() {
   if (Platform.OS === 'ios')
     return (await GPS.requestAuthorization('whenInUse')) === 'granted';
-  const r = await P.requestMultiple([
+  const coarse = P.PERMISSIONS.ACCESS_COARSE_LOCATION;
+  if (await P.check(coarse)) {
+    db.delete('locationDenied');
+    return true;
+  }
+  // Android may reactivate the app before the permission result reaches JS.
+  if (db.getBoolean('locationDenied')) return false;
+  const result = await P.requestMultiple([
     P.PERMISSIONS.ACCESS_FINE_LOCATION,
-    P.PERMISSIONS.ACCESS_COARSE_LOCATION,
+    coarse,
   ]);
-  return Object.values(r).includes('granted');
+  const granted = Object.values(result).includes('granted');
+  if (!granted) db.set('locationDenied', true);
+  return granted;
 }
 export const cached = (s: Settings): Fix | undefined =>
   s.offline && C.features.offlineGps
@@ -64,7 +81,16 @@ async function request(
       }
       const headers = { 'User-Agent': api.agent };
       let v;
-      if (image) {
+      if (url === 'device') {
+        const [, , lat, lon] = key.split(':');
+        v = await Promise.race([
+          NativeModules.DeviceAddress.reverse(Number(lat), Number(lon)),
+          new Promise(resolve => {
+            ac.signal.onabort = () => resolve(null);
+          }),
+        ]);
+        if (!v?.formattedAddress) throw Error();
+      } else if (image) {
         const path = FS.CachesDirectoryPath + '/gps-' + cacheName(key) + '.png';
         const dl = FS.downloadFile({
           fromUrl: url,
@@ -117,16 +143,18 @@ export function enrich(f: Fix, s: Settings, patch: (v: Partial<Fix>) => void) {
     g = api.geocoding,
     w = api.weather;
   const url =
-    s.geo === 'google'
+    s.geo === 'device'
+      ? 'device'
+      : s.geo === 'google'
       ? g.key
         ? g.google + '?latlng=' + lat + ',' + lon + '&key=' + g.key
         : ''
       : s.geo === 'nominatim'
       ? g.nominatim + q + '&format=jsonv2'
       : g.custom && g.custom + q;
-  if (url)
+  if (url && (s.geo !== 'nominatim' || g.nominatim))
     request(
-      'addr:' + s.geo + lat.toFixed(4) + ',' + lon.toFixed(4),
+      'addr:' + s.geo + ':' + lat.toFixed(4) + ':' + lon.toFixed(4),
       url,
       s,
       86400000,
@@ -166,19 +194,66 @@ export function enrich(f: Fix, s: Settings, patch: (v: Partial<Fix>) => void) {
           observed: r.t,
         });
     });
+  loadMap(f, s).then(tile => {
+    if (tile) patch(tile);
+  });
+}
+async function loadMap(f: Fix, s: Settings) {
+  if (
+    !C.features.maps ||
+    !s.showMap ||
+    !s.templates[s.active]?.map ||
+    !s.stamp ||
+    !s.stamped
+  )
+    return;
   const m = mapRequest(f, s);
-  if (C.features.maps && s.showMap && m)
-    request('map:' + m.url.split('&key=')[0], m.url, s, C.maps.ttl, true).then(
-      r => {
-        if (r?.v) patch({ map: r.v, x: m.x, y: m.y, credit: m.credit });
-      },
+  if (!m) return;
+  try {
+    const r = await request(
+      'map:' + m.url.split('&key=')[0],
+      m.url,
+      s,
+      C.maps.ttl,
+      true,
     );
+    if (r?.v) return { map: r.v as string, x: m.x, y: m.y, credit: m.credit };
+  } catch {
+    // A cache or network failure must not prevent capture.
+  }
+}
+
+// Reuse the preview request for these exact coordinates without delaying the shutter.
+export async function mapForCapture(
+  f: Fix | undefined,
+  s: Settings,
+  connected: boolean,
+) {
+  if (!f || f.map) return f;
+  const options = connected && !f.cached ? s : { ...s, online: false };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const tile = await Promise.race([
+      loadMap(f, options),
+      new Promise<undefined>(done => {
+        timer = setTimeout(() => done(undefined), 2500);
+      }),
+    ]);
+    return tile ? { ...f, ...tile } : f;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 export async function clearCache() {
   generation++;
   pending.clear();
   for (const k of db.getAllKeys())
-    if (!['settings', 'photos', 'lastAd', 'lastOpen'].includes(k)) db.delete(k);
+    if (
+      !['settings', 'photos', 'lastAd', 'lastOpen', 'locationDenied'].includes(
+        k,
+      )
+    )
+      db.delete(k);
   for (const f of await FS.readDir(FS.CachesDirectoryPath))
     if (f.name.startsWith('gps-') || /^FieldReport.*\.pdf$/.test(f.name))
       await FS.unlink(f.path);

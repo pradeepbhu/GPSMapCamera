@@ -1,0 +1,26 @@
+[
+  [
+    "Camera and location",
+    "GPS Map Camera uses the camera to take photographs and record videos. Microphone access is optional and requested when you enable sound. Enabled stamps permanently display selected details including location on exported videos. Original videos are unstamped. If you grant foreground location access, the camera can record coordinates, accuracy, fix time and, when available, direction. Location is optional. We do not request background location. You can revoke permissions in system settings."
+  ],
+  [
+    "On your device",
+    "Photos, videos, thumbnails, stamps, selected logos, preferences and photo details are stored in app storage. The app does not require an account or automatically upload your photos or videos. By default, new photos are also copied to your system photo library, where other apps with access or cloud sync may see stamped locations. Disable this in Storage settings. Deleting an app entry does not remove the gallery copy. Your device backup settings may affect stored files. Disabling a stamp field changes the image and does not remove location details from library records."
+  ],
+  [
+    "Optional online lookups",
+    "Automatic online lookups are enabled when you get started. With location access, the device geocoder can send coordinates to the operating system’s location service to resolve an address. If optional weather or map services are configured, they receive coordinates or a map area and network information such as your IP address. Providers process requests under their own privacy practices. Disable Automatic online lookups in Settings to stop new app lookups."
+  ],
+  [
+    "Retention and deletion",
+    "Library entries remain until you delete them. A cached location may be reused and is labelled when stale. Cache files and temporary reports can remain until cleared. Use Settings to clear the location and map cache or delete local data. Deleting a photo alone does not erase cached information or reports. Device backups and copies shared elsewhere are outside this control."
+  ],
+  [
+    "Sharing",
+    "Sharing photos, videos or PDF reports opens the system share sheet. Videos can include voices and other sounds. Images and reports can disclose exact locations, dates, names and other personal information. Review each export before sending. Recipient apps control their copies."
+  ],
+  [
+    "Advertising and contact",
+    "This edition has no third-party advertising or analytics SDK enabled. Use the support link for questions. The issue tracker is public. Never post personal details, photographs, passwords or coordinates there."
+  ]
+]

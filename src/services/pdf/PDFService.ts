@@ -1,3 +1,4 @@
+import { NativeModules, Platform } from 'react-native';
 import { generatePDF } from 'react-native-html-to-pdf';
 import FS from 'react-native-fs';
 import Share from 'react-native-share';
@@ -7,6 +8,7 @@ import { coords } from '../format';
 import { storage } from '../../../config/storage.config';
 export function details(p: Photo) {
   return [
+    p.kind === 'video' ? 'Video' : 'Photo',
     new Date(p.time).toLocaleString(),
     p.fix?.address,
     p.fix
@@ -58,15 +60,29 @@ export async function report(list: Photo[], title: string) {
     width: 595,
     height: 842,
   });
-  await Share.open({
-    url: r.filePath.startsWith('file:') ? r.filePath : 'file://' + r.filePath,
-    type: 'application/pdf',
-    failOnCancel: false,
-  });
+  const url = r.filePath.startsWith('file:')
+    ? r.filePath
+    : 'file://' + r.filePath;
+  await shareFiles([url], 'application/pdf');
+}
+async function shareFiles(urls: string[], type: string) {
+  if (!urls.length) throw new Error('Select at least one file');
+  if (Platform.OS === 'android') {
+    await NativeModules.MediaExport.share(
+      urls.map(url => url.replace(/^file:\/\//, '')),
+      type,
+    );
+    return;
+  }
+  const files = urls.length === 1 ? { url: urls[0] } : { urls };
+  await Share.open({ ...files, type, failOnCancel: false });
 }
 export const share = (list: Photo[], original = false) =>
-  Share.open({
-    urls: list.map(p => uri(original && p.original ? p.original : p.final)),
-    type: 'image/jpeg',
-    failOnCancel: false,
-  });
+  shareFiles(
+    list.map(p => uri(original && p.original ? p.original : p.final)),
+    list.every(p => p.kind === 'video')
+      ? 'video/mp4'
+      : list.some(p => p.kind === 'video')
+      ? '*/*'
+      : 'image/jpeg',
+  );

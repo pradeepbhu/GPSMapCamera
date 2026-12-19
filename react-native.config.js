@@ -2,7 +2,11 @@
 const ads = require('./app.json')['react-native-google-mobile-ads'] || {};
 const platforms = {};
 for (const platform of ['ios', 'android']) {
-  if (!ads[platform + '_app_id']?.trim()) platforms[platform] = null;
+  if (
+    !require('./config/release.json').ads ||
+    !ads[platform + '_app_id']?.trim()
+  )
+    platforms[platform] = null;
 }
 module.exports = {
   dependencies: {

@@ -1,4 +1,6 @@
-import { Skia, ImageFormat, SkImage } from '@shopify/react-native-skia';
+import stampIcon from '../../../config/stampIcon.json';
+import { APP_CONFIG } from '../../../config/app.config';
+import { ClipOp, Skia, ImageFormat, SkImage } from '@shopify/react-native-skia';
 import FS from 'react-native-fs';
 import Resize from '@bam.tech/react-native-image-resizer';
 import { Photo, Settings, root, uri, add } from '../../store';
@@ -21,16 +23,21 @@ export async function scaled(path: string, n: number) {
     onlyScaleDown: true,
   });
 }
-async function render(path: string, p: Photo, s: Settings) {
+export async function render(
+  path: string,
+  p: Photo,
+  s: Settings,
+  overlay?: { width: number; height: number; output: string },
+) {
   const t = s.templates[s.active],
     f = p.fix;
-  const im = await decode(path);
-  if (!im) throw Error('decode');
-  const w = im.width(),
-    h = im.height(),
+  const im = overlay ? undefined : await decode(path);
+  if (!im && !overlay) throw Error('decode');
+  const w = overlay?.width ?? im!.width(),
+    h = overlay?.height ?? im!.height(),
     surface = Skia.Surface.MakeOffscreen(w, h);
   if (!surface) {
-    im.dispose?.();
+    im?.dispose?.();
     throw Error('memory');
   }
   const map = t.map && s.showMap ? await decode(f?.map) : undefined,
@@ -75,7 +82,8 @@ async function render(path: string, p: Photo, s: Settings) {
     return a;
   }
   try {
-    c.drawImage(im, 0, 0);
+    if (im) c.drawImage(im, 0, 0);
+    else c.clear(Skia.Color('#00000000'));
     const u = Math.min(w, h) / 100,
       pad = 2 * u,
       m = map ? 21 * u : 0,
@@ -89,8 +97,39 @@ async function render(path: string, p: Photo, s: Settings) {
       size *= 0.89;
       text = paragraph(p.lines.join('\n'), size, width);
     }
+    const label = paragraph(APP_CONFIG.name, 2.25 * u, w, 'white');
+    const iconSize = 3.3 * u,
+      inset = 1.15 * u,
+      gap = 0.95 * u;
+    const badgeHeight = Math.max(iconSize, label.getHeight()) + 1.5 * u;
+    const badgeWidth = label.getLongestLine() + iconSize + gap + 2 * inset;
     const height = Math.max(m, l, text.getHeight()) + pad * 2,
-      y = t.top ? 0 : h - height;
+      y = t.top ? badgeHeight : h - height;
+    const bx = w - badgeWidth,
+      by = y - badgeHeight;
+    paint.setColor(Skia.Color('#080c10'));
+    paint.setAlphaf(0.8);
+    paint.setAntiAlias(true);
+    c.save();
+    c.clipRect(rect(bx, by, badgeWidth, badgeHeight), ClipOp.Intersect, true);
+    c.drawRRect(
+      Skia.RRectXY(rect(bx, by, badgeWidth, badgeHeight + u), u, u),
+      paint,
+    );
+    c.restore();
+    const iconData = Skia.Data.fromBase64(stampIcon.png);
+    const icon = Skia.Image.MakeImageFromEncoded(iconData);
+    iconData.dispose?.();
+    if (icon) {
+      draw(icon, bx + inset, by + (badgeHeight - iconSize) / 2, iconSize);
+      icon.dispose?.();
+    }
+    label.paint(
+      c,
+      bx + inset + iconSize + gap,
+      by + (badgeHeight - label.getHeight()) / 2,
+    );
+    label.dispose?.();
     box(0, y, w, height, t.background, t.opacity);
     text.paint(c, left, y + pad);
     text.dispose?.();
@@ -123,8 +162,11 @@ async function render(path: string, p: Photo, s: Settings) {
     const out = surface.makeImageSnapshot();
     try {
       await FS.writeFile(
-        root + p.final,
-        out.encodeToBase64(ImageFormat.JPEG, s.quality),
+        overlay?.output ?? root + p.final,
+        out.encodeToBase64(
+          overlay ? ImageFormat.PNG : ImageFormat.JPEG,
+          overlay ? 100 : s.quality,
+        ),
         'base64',
       );
     } finally {
@@ -134,7 +176,7 @@ async function render(path: string, p: Photo, s: Settings) {
     paint.dispose?.();
     logo?.dispose?.();
     map?.dispose?.();
-    im.dispose?.();
+    im?.dispose?.();
     surface.dispose?.();
   }
 }
@@ -188,6 +230,7 @@ export async function save(
         p.original = '';
       }
     } catch {
+      await FS.unlink(root + p.final).catch(() => {});
       p.final = raw;
       warning = true;
     }
@@ -199,5 +242,5 @@ export async function save(
     p.thumb = p.final;
   }
   add(p);
-  return { id, warning };
+  return { id, warning, final: p.final };
 }

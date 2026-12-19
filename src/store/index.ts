@@ -3,6 +3,7 @@ import { useSelector } from 'react-redux';
 import { MMKV } from 'react-native-mmkv';
 import FS from 'react-native-fs';
 import { APP_CONFIG as C } from '../../config/app.config';
+import { choices } from '../../config/providers';
 import { templates } from '../templates';
 export const db = new MMKV();
 export const root = FS.DocumentDirectoryPath + '/';
@@ -25,6 +26,10 @@ export type Fix = {
   cached?: boolean;
 };
 export type Photo = {
+  kind?: 'video' | 'photo';
+  duration?: number;
+  hasAudio?: boolean;
+  videoStamped?: boolean;
   id: string;
   time: number;
   fix?: Fix;
@@ -68,18 +73,33 @@ function read<T>(key: string, fallback: T): T {
     return fallback;
   }
 }
+const restored = { ...initial, ...read('settings', initial) };
+if (!__DEV__) {
+  if (!choices.geo.includes(restored.geo)) restored.geo = initial.geo;
+  if (!choices.map.includes(restored.mapProvider))
+    restored.mapProvider = initial.mapProvider;
+  if (!choices.weather.includes(restored.weatherProvider))
+    restored.weatherProvider = initial.weatherProvider;
+  restored.advertise = restored.advertise && C.features.ads;
+}
 const slice = createSlice({
   name: 'local',
   initialState: {
-    s: { ...initial, ...read('settings', initial) },
+    s: restored,
     photos: read<Photo[]>('photos', []),
   },
   reducers: {
+    reset(state) {
+      state.s = initial;
+      state.photos = [];
+    },
     change(state, a: PayloadAction<Partial<Settings>>) {
       Object.assign(state.s, a.payload);
     },
     add(state, a: PayloadAction<Photo>) {
-      state.photos.unshift(a.payload);
+      const index = state.photos.findIndex(p => p.id === a.payload.id);
+      if (index === -1) state.photos.unshift(a.payload);
+      else state.photos[index] = a.payload;
     },
     remove(state, a: PayloadAction<string[]>) {
       state.photos = state.photos.filter(p => !a.payload.includes(p.id));
@@ -96,6 +116,7 @@ store.subscribe(() => {
   if (prev.photos !== v.photos) db.set('photos', JSON.stringify(v.photos));
   prev = v;
 });
+export const reset = () => store.dispatch(slice.actions.reset());
 export const change = (v: Partial<Settings>) =>
   store.dispatch(slice.actions.change(v));
 export const add = (p: Photo) => store.dispatch(slice.actions.add(p));

@@ -1,9 +1,11 @@
 import { APP_CONFIG as C } from './app.config';
 import type { Settings } from '../src/store';
 export const choices = {
-  geo: ['nominatim', 'google', 'custom'],
-  map: ['osm', 'google', 'custom'],
-  weather: ['open-meteo', 'custom'],
+  geo: __DEV__
+    ? ['device', 'nominatim', 'google', 'custom']
+    : ['device', ...(C.api.geocoding.custom ? ['custom'] : [])],
+  map: __DEV__ ? ['osm', 'google', 'custom'] : ['osm'],
+  weather: __DEV__ ? ['open-meteo', 'custom'] : ['open-meteo'],
 };
 export const supportsSatellite = (s: Settings) =>
   s.mapProvider === 'google' && !!C.maps.key;

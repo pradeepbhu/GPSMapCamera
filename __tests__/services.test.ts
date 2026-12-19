@@ -13,11 +13,21 @@ import type { Settings } from '../src/store';
 jest.mock('../src/store', () => ({
   db: { getString: jest.fn(), getNumber: jest.fn(), set: jest.fn() },
 }));
-jest.mock('react-native-fs', () => ({}));
+jest.mock('react-native-fs', () => ({
+  CachesDirectoryPath: '/cache',
+  downloadFile: jest.fn(),
+  exists: jest.fn(async () => false),
+  moveFile: jest.fn(),
+}));
+import FS from 'react-native-fs';
 jest.mock('react-native-geolocation-service', () => ({}));
 import { unit } from '../src/services/ads/AdsService';
 import { db } from '../src/store';
-import { cached, enrich } from '../src/services/location/LocationService';
+import {
+  cached,
+  enrich,
+  mapForCapture,
+} from '../src/services/location/LocationService';
 const f = { lat: -12.5, lon: 45, accuracy: 7, time: 100 };
 const s = {
   geo: 'nominatim',
@@ -147,4 +157,94 @@ test('stale location is labelled independently of capture time', () => {
   expect(
     lines(s, classic, Date.now(), { ...f, cached: true }).join(' '),
   ).toMatch(/Last fix/);
+});
+
+describe('device address lookup', () => {
+  const settings = { ...s, geo: 'device', showWeather: false, showMap: false };
+  const modules = require('react-native').NativeModules;
+  const reverse = jest.fn();
+  beforeEach(() => {
+    modules.DeviceAddress = { reverse };
+    reverse.mockReset();
+    (db.getString as jest.Mock).mockReturnValue(undefined);
+  });
+  afterEach(() => {
+    delete modules.DeviceAddress;
+  });
+  test('offline mode never calls the operating system geocoder', async () => {
+    enrich(f, settings, jest.fn());
+    await Promise.resolve();
+    expect(reverse).not.toHaveBeenCalled();
+  });
+  test('opt-in address is attached to the correct location', async () => {
+    reverse.mockResolvedValue({
+      formattedAddress: 'Test address',
+      city: 'Test city',
+    });
+    const patch = jest.fn();
+    enrich(f, { ...settings, online: true }, patch);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(reverse).toHaveBeenCalledWith(f.lat, f.lon);
+    expect(patch).toHaveBeenCalledWith(
+      expect.objectContaining({ address: 'Test address', city: 'Test city' }),
+    );
+  });
+  test('unavailable geocoder does not overwrite coordinates', async () => {
+    reverse.mockRejectedValue(Error('unavailable'));
+    const patch = jest.fn();
+    enrich(f, { ...settings, online: true }, patch);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(patch).not.toHaveBeenCalled();
+  });
+});
+
+describe('map at capture time', () => {
+  const options = {
+    ...s,
+    stamp: true,
+    stamped: true,
+    online: true,
+    geo: 'device',
+    showWeather: false,
+  };
+  beforeEach(() => {
+    (db.getString as jest.Mock).mockReturnValue(undefined);
+    (db.getNumber as jest.Mock).mockReturnValue(undefined);
+    (FS.downloadFile as jest.Mock).mockReset();
+  });
+  test('a pending preview download supplies the same tile for the saved stamp', async () => {
+    const patch = jest.fn();
+    (FS.downloadFile as jest.Mock).mockReturnValue({
+      jobId: 1,
+      promise: Promise.resolve({ statusCode: 200 }),
+    });
+    enrich(f, options, patch);
+    const captured = await mapForCapture(f, options, true);
+    expect(FS.downloadFile).toHaveBeenCalledTimes(1);
+    expect(captured?.map).toMatch(/^file:\/\/\/cache\/gps-/);
+    expect(captured?.credit).toContain('OpenStreetMap');
+    expect(captured?.x).toBe(tile(f, 15).x);
+    expect(captured?.y).toBe(tile(f, 15).y);
+  });
+  test('offline, stale and map-disabled captures never download a tile', async () => {
+    await mapForCapture(f, options, false);
+    await mapForCapture({ ...f, cached: true }, options, true);
+    await mapForCapture(f, { ...options, showMap: false }, true);
+    await mapForCapture(f, { ...options, active: 1 }, true);
+    expect(FS.downloadFile).not.toHaveBeenCalled();
+  });
+  test('a stalled tile cannot block saving the GPS fix', async () => {
+    jest.useFakeTimers();
+    try {
+      (FS.downloadFile as jest.Mock).mockReturnValue({
+        jobId: 2,
+        promise: new Promise(() => {}),
+      });
+      const capture = mapForCapture({ ...f, lat: 5 }, options, true);
+      jest.advanceTimersByTime(2500);
+      await expect(capture).resolves.toEqual({ ...f, lat: 5 });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

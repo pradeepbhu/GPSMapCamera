@@ -1,3 +1,6 @@
+import { NativeModules, Platform } from 'react-native';
+import { saveClip } from '../src/services/video/capture';
+import { share } from '../src/services/pdf/PDFService';
 import { save } from '../src/services/photo/PhotoComposer';
 import { add, Settings } from '../src/store';
 import { templates } from '../src/templates';
@@ -30,9 +33,13 @@ jest.mock('@bam.tech/react-native-image-resizer', () => ({
   })),
 }));
 jest.mock('@shopify/react-native-skia', () => ({
-  ImageFormat: { JPEG: 3 },
+  ClipOp: { Intersect: 1 },
+  ImageFormat: { JPEG: 3, PNG: 4 },
   Skia: {
-    Data: { fromURI: jest.fn(async () => ({})) },
+    Data: {
+      fromBase64: jest.fn(() => ({})),
+      fromURI: jest.fn(async () => ({})),
+    },
     Image: {
       MakeImageFromEncoded: jest.fn(() => ({
         width: () => 4032,
@@ -42,7 +49,12 @@ jest.mock('@shopify/react-native-skia', () => ({
     Surface: {
       MakeOffscreen: jest.fn(() => ({
         getCanvas: () => ({
+          save: jest.fn(),
+          restore: jest.fn(),
+          clipRect: jest.fn(),
+          drawRRect: jest.fn(),
           drawImage: jest.fn(),
+          clear: jest.fn(),
           drawRect: jest.fn(),
           drawCircle: jest.fn(),
           drawImageRect: jest.fn(),
@@ -51,7 +63,12 @@ jest.mock('@shopify/react-native-skia', () => ({
         makeImageSnapshot: () => ({ encodeToBase64: () => 'rendered' }),
       })),
     },
-    Paint: () => ({ setColor: jest.fn(), setAlphaf: jest.fn() }),
+    RRectXY: jest.fn(),
+    Paint: () => ({
+      setAntiAlias: jest.fn(),
+      setColor: jest.fn(),
+      setAlphaf: jest.fn(),
+    }),
     XYWHRect: jest.fn(),
     Color: jest.fn(),
     ParagraphBuilder: {
@@ -64,6 +81,7 @@ jest.mock('@shopify/react-native-skia', () => ({
         },
         build: () => ({
           layout: jest.fn(),
+          getLongestLine: () => 500,
           getHeight: () => 300,
           paint: jest.fn(),
         }),
@@ -95,6 +113,7 @@ beforeEach(() => jest.clearAllMocks());
 test('full-size surface, embedded map and metadata commit', async () => {
   const saved = await save(file, settings, 100, fix, 'NE 45°');
   expect(saved.warning).toBe(false);
+  expect(Skia.Data.fromBase64).toHaveBeenCalledTimes(1);
   expect(Skia.Surface.MakeOffscreen).toHaveBeenCalledWith(4032, 3024);
   expect(Skia.Data.fromURI).toHaveBeenCalledWith(fix.map);
   expect(FS.writeFile).toHaveBeenCalledWith(
@@ -139,4 +158,95 @@ test('multi-photo PDF escapes input and shares one report', async () => {
   expect(Share.open).toHaveBeenCalledWith(
     expect.objectContaining({ url: 'file:///tmp/report.pdf' }),
   );
+});
+
+const movie = {
+  path: '/camera.mp4',
+  duration: 5,
+} as import('react-native-vision-camera').VideoFile;
+const nativeStamp = {
+  dimensions: jest.fn(async () => ({ width: 720, height: 1280 })),
+  exportClip: jest.fn(async () => true),
+};
+test('video uses the photo template and shares the stamped MP4 by default', async () => {
+  NativeModules.VideoStamp = nativeStamp;
+  const result = await saveClip(
+    movie,
+    Promise.resolve(''),
+    { ...settings, showWeather: true, original: true },
+    { time: 120, fix: { ...fix, weather: 'Cloudy' }, hasAudio: true },
+  );
+  expect(result.warning).toBe(false);
+  expect(Skia.Data.fromBase64).toHaveBeenCalledTimes(1);
+  expect(nativeStamp.exportClip).toHaveBeenCalledWith(
+    '/library/120-original.mp4',
+    expect.stringContaining('120-stamp.png'),
+    '/library/120.mp4',
+  );
+  const clip = (add as jest.Mock).mock.calls[1][0];
+  expect(clip.lines).toEqual(expect.arrayContaining(['<Street>', 'Cloudy']));
+  expect(clip.original).toBe('120-original.mp4');
+  await share([clip]);
+  expect(Share.open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      url: 'file:///library/120.mp4',
+      type: 'video/mp4',
+    }),
+  );
+});
+test('failed export retains the original and removes partial MP4', async () => {
+  NativeModules.VideoStamp = nativeStamp;
+  nativeStamp.exportClip.mockRejectedValueOnce(Error('encoder'));
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(
+      (await saveClip(movie, Promise.resolve(''), settings, { time: 130 }))
+        .warning,
+    ).toBe(true);
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(FS.unlink).toHaveBeenCalledWith('/library/130.mp4');
+    expect(FS.unlink).not.toHaveBeenCalledWith('/library/130-original.mp4');
+  } finally {
+    warn.mockRestore();
+  }
+});
+test('stamp off keeps a single original without encoding', async () => {
+  await saveClip(
+    movie,
+    Promise.resolve(''),
+    { ...settings, stamp: false },
+    { time: 140 },
+  );
+  expect(nativeStamp.exportClip).not.toHaveBeenCalled();
+  expect(add).toHaveBeenCalledWith(
+    expect.objectContaining({ final: '140-original.mp4', videoStamped: false }),
+  );
+});
+
+test('Android passes real paths, chosen originals and MIME types to the system chooser', async () => {
+  const os = Platform.OS;
+  const send = jest.fn();
+  NativeModules.MediaExport = { share: send };
+  Object.assign(Platform, { OS: 'android' });
+  try {
+    await save(file, { ...settings, original: true }, 110, fix);
+    const photo = (add as jest.Mock).mock.calls[0][0];
+    await share([photo]);
+    expect(send).toHaveBeenCalledWith(['/library/110.jpg'], 'image/jpeg');
+    await share([photo], true);
+    expect(send).toHaveBeenCalledWith(
+      ['/library/110-original.jpg'],
+      'image/jpeg',
+    );
+    await share([photo, { ...photo, final: '112.jpg' }]);
+    expect(send).toHaveBeenCalledWith(
+      ['/library/110.jpg', '/library/112.jpg'],
+      'image/jpeg',
+    );
+    await report([photo], 'Report');
+    expect(send).toHaveBeenCalledWith(['/tmp/report.pdf'], 'application/pdf');
+  } finally {
+    Object.assign(Platform, { OS: os });
+    delete NativeModules.MediaExport;
+  }
 });
